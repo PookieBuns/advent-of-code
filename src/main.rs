@@ -3,6 +3,7 @@ use std::path::Path;
 use advent_of_code::route;
 use aoc_client::AocClient;
 use clap::Parser;
+use tracing::info;
 
 #[derive(Parser, Debug)]
 #[command(version)]
@@ -16,6 +17,7 @@ struct Args {
 }
 
 fn main() {
+    tracing_subscriber::fmt::init();
     let args = Args::parse();
     let cur_dir = Path::new(file!()).parent().unwrap();
     let puzzle_dir = cur_dir.join(format!("year_{}/day_{}", args.year, args.day));
@@ -41,25 +43,25 @@ fn main() {
         .build()
         .expect("Failed to build client");
     if !puzzle_path.exists() {
-        println!("Puzzle file does not exist. Creating it now.");
+        info!("Puzzle file does not exist. Creating it now.");
         client
             .save_puzzle_markdown()
             .expect("Failed to save puzzle markdown");
     }
     if !input_path.exists() {
-        println!("Input file does not exist. Creating it now.");
+        info!("Input file does not exist. Creating it now.");
         client.save_input().expect("Failed to save input");
     }
     let answer = route(args.year, args.day);
-    println!("{answer}");
+    info!("{answer}");
     if args.submit {
-        println!("Submitting answers\n");
+        info!("Submitting answers\n");
         answer.part_1.map(|p1| {
-            println!("Submitting {p1} for part 1");
+            info!("Submitting {p1} for part 1");
             client.submit_answer_and_show_outcome(1, p1)
         });
         answer.part_2.map(|p2| {
-            println!("Submitting {p2} for part 2");
+            info!("Submitting {p2} for part 2");
             client.submit_answer_and_show_outcome(2, p2)
         });
     }
