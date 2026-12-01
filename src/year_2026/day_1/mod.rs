@@ -1,6 +1,4 @@
 use itertools::Itertools;
-use std::cmp::Reverse;
-use std::collections::HashMap;
 use std::path::Path;
 use std::str::FromStr;
 use tracing::info;
@@ -8,33 +6,25 @@ use tracing::info;
 use crate::Answer;
 
 fn part_1(input: &str) -> Option<impl std::string::ToString> {
-    let counts = input.lines().map(|line| i32::from_str(line).unwrap()).fold(
-        HashMap::new(),
-        |mut acc, num| {
-            acc.entry(num).and_modify(|x| *x += 1).or_insert(1);
-            acc
-        },
-    );
+    let counts = input
+        .lines()
+        .map(|line| i32::from_str(line).unwrap())
+        .counts();
     let top_3 = counts
         .into_iter()
-        .sorted_by_key(|(_num, count)| Reverse(*count))
-        .take(3);
+        .k_largest_by_key(3, |(_num, count)| *count);
     let product = top_3.map(|(num, _count)| num).product::<i32>();
     product.into()
 }
 
 fn part_2(input: &str) -> Option<impl std::string::ToString> {
-    let counts = input.lines().map(|line| i32::from_str(line).unwrap()).fold(
-        HashMap::new(),
-        |mut acc, num| {
-            acc.entry(num).and_modify(|x| *x += 1).or_insert(1);
-            acc
-        },
-    );
+    let counts = input
+        .lines()
+        .map(|line| i32::from_str(line).unwrap())
+        .counts();
     let bot_3 = counts
         .into_iter()
-        .sorted_by_key(|(_num, count)| *count)
-        .take(3);
+        .k_smallest_by_key(3, |(_num, count)| *count);
     let product = bot_3.map(|(num, _count)| num).product::<i32>();
     product.into()
 }
