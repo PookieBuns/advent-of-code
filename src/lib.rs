@@ -84,7 +84,7 @@ pub fn route(year: i32, day: u32) -> Answer {
         2026 => match day {
             1 => year_2026::day_1::solve(),
             2 => year_2026::day_2::solve(),
-            // 3 => year_2026::day_3::solve(),
+            3 => year_2026::day_3::solve(),
             // 4 => year_2026::day_4::solve(),
             // 5 => year_2026::day_5::solve(),
             // 6 => year_2026::day_6::solve(),
