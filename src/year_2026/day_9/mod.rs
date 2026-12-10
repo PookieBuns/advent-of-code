@@ -1,5 +1,5 @@
+use anyhow::Result;
 use itertools::Itertools;
-use std::io::Write;
 use std::{collections::HashSet, path::Path};
 use tracing::info;
 
@@ -104,7 +104,51 @@ enum Connect {
     Must,
 }
 
-fn fix(board: &mut [Vec<char>]) -> bool {
+fn fix_trace_and_validate(
+    board: &mut [Vec<char>],
+    r: usize,
+    c: usize,
+    trace: char,
+    expected: usize,
+) -> Result<()> {
+    board[r][c] = trace;
+    let start = (r, c);
+    let mut prev = (r, c);
+    let mut cur = (r, c);
+    let mut count = 0;
+    loop {
+        let (r, c) = cur;
+        let trace = board[r][c];
+        let possible = match trace {
+            '|' => [(r - 1, c), (r + 1, c)],
+            '-' => [(r, c - 1), (r, c + 1)],
+            'F' => [(r + 1, c), (r, c + 1)],
+            '7' => [(r + 1, c), (r, c - 1)],
+            'L' => [(r - 1, c), (r, c + 1)],
+            'J' => [(r - 1, c), (r, c - 1)],
+            '.' => return Ok(()),
+            _ => unreachable!(),
+        };
+        let next = if prev == possible[0] {
+            possible[1]
+        } else {
+            possible[0]
+        };
+        count += 1;
+        prev = cur;
+        cur = next;
+        if cur == start {
+            if count != expected {
+                return Err(anyhow::anyhow!(
+                    "Trace does not cover all cells, expected {expected}, got {count}"
+                ));
+            }
+            return Ok(());
+        }
+    }
+}
+
+fn fix_once(board: &mut [Vec<char>], expected: usize) -> Result<bool> {
     let rows = board.len();
     let cols = board[0].len();
     let to_print = (0..rows)
@@ -113,19 +157,26 @@ fn fix(board: &mut [Vec<char>]) -> bool {
         .filter_map(|(r, c)| {
             let connects = get_connects(board, r, c);
             let possible = connects.get_possible_trace();
-            if possible.len() == 1 {
-                return Some((r, c, possible.into_iter().next().unwrap()));
+            match possible.len() {
+                0 => Err(anyhow::anyhow!("No possible trace for cell ({r}, {c})")),
+                1 => Ok(Some((r, c, possible.into_iter().next().unwrap()))),
+                _ => Ok(None),
             }
-            None
+            .transpose()
         })
-        .collect::<Vec<(usize, usize, char)>>();
+        .collect::<Result<Vec<(usize, usize, char)>>>()?;
     if to_print.is_empty() {
-        return false;
+        return Ok(false);
     }
-    to_print.into_iter().for_each(|(r, c, to_fill)| {
-        board[r][c] = to_fill;
-    });
-    true
+    for (r, c, to_fill) in to_print {
+        fix_trace_and_validate(board, r, c, to_fill, expected)?;
+    }
+    Ok(true)
+}
+
+fn fix(board: &mut [Vec<char>], expected: usize) -> Result<()> {
+    while fix_once(board, expected)? {}
+    Ok(())
 }
 
 fn print_time(board: &[Vec<char>]) -> usize {
@@ -151,102 +202,56 @@ fn print_time(board: &[Vec<char>]) -> usize {
         .sum()
 }
 
-fn print(board: &[Vec<char>]) {
-    board.iter().for_each(|row| {
-        let s: String = row.iter().collect();
-        println!("{s}");
-    });
-}
-
 fn part_1(input: &str) -> Option<impl std::string::ToString> {
-    let mut grid: Vec<Vec<char>> = input.lines().map(|line| line.chars().collect()).collect();
-    while fix(&mut grid) {
-        continue;
-    }
-    print_time(&grid).into()
+    let mut board: Vec<Vec<char>> = input.lines().map(|line| line.chars().collect()).collect();
+    let rows = board.len();
+    let cols = board[0].len();
+    let dmged = board
+        .iter()
+        .map(|row| row.iter().filter(|c| **c == '#').count())
+        .sum::<usize>();
+    let expected = rows * cols - dmged;
+    fix(&mut board, expected).unwrap();
+    print_time(&board).into()
 }
 
-fn try_fix_determined(
-    board: &mut [Vec<char>],
-    cur: (usize, usize),
-    seen: &mut HashSet<(usize, usize)>,
-) -> bool {
-    let (r, c) = cur;
-    let mut possible = match board[r][c] {
-        '|' => HashSet::from([(r - 1, c), (r + 1, c)]),
-        '-' => HashSet::from([(r, c - 1), (r, c + 1)]),
-        'F' => HashSet::from([(r + 1, c), (r, c + 1)]),
-        '7' => HashSet::from([(r + 1, c), (r, c - 1)]),
-        'L' => HashSet::from([(r - 1, c), (r, c + 1)]),
-        'J' => HashSet::from([(r - 1, c), (r, c - 1)]),
-        _ => unreachable!(),
+fn fix_2(board: &mut [Vec<char>], expected: usize) -> Result<()> {
+    fix(board, expected)?;
+    let least_option = (0..board.len())
+        .cartesian_product(0..board[0].len())
+        .filter(|&(r, c)| board[r][c] == '.')
+        .map(|(r, c)| {
+            let connects = get_connects(board, r, c);
+            let possible = connects.get_possible_trace();
+            (possible, (r, c))
+        })
+        .min_by_key(|(possible, _)| possible.len());
+    let Some((possible, (r, c))) = least_option else {
+        return Ok(());
     };
-    possible = &possible - seen;
-    match possible.into_iter().next() {
-        None => {
-            let rows = board.len();
-            let cols = board[0].len();
-            let dmged = board
-                .iter()
-                .map(|row| row.iter().filter(|c| **c == '#').count())
-                .sum::<usize>();
-            seen.len() == rows * cols - dmged
+    for trace in possible {
+        let mut board_copy = board.to_vec();
+        if fix_trace_and_validate(&mut board_copy, r, c, trace, expected).is_ok()
+            && fix_2(&mut board_copy, expected).is_ok()
+        {
+            board.clone_from_slice(&board_copy);
+            return Ok(());
         }
-        Some(next) => try_fix(board, next, seen),
     }
-}
-
-fn try_fix(
-    board: &mut [Vec<char>],
-    cur: (usize, usize),
-    seen: &mut HashSet<(usize, usize)>,
-) -> bool {
-    seen.insert(cur);
-    let (r, c) = cur;
-    let ans = if board[r][c] == '.' {
-        let connects = get_connects(board, r, c);
-        let possible = connects.get_possible_trace();
-        for trace in possible {
-            board[r][c] = trace;
-            if try_fix_determined(board, cur, seen) {
-                return true;
-            }
-            board[r][c] = '.';
-        }
-        false
-    } else {
-        try_fix_determined(board, cur, seen)
-    };
-    seen.remove(&cur);
-    ans
-}
-
-fn write_to_file(board: &[Vec<char>], path: &str, clean: bool) {
-    let mut file = std::fs::File::create(path).unwrap();
-    for row in board {
-        let mut s: String = row.iter().collect::<String>();
-        if clean {
-            s = s
-                .replace("F", "┌")
-                .replace("7", "┐")
-                .replace("L", "└")
-                .replace("J", "┘");
-        }
-        writeln!(file, "{s}").unwrap();
-    }
+    Err(anyhow::anyhow!("No valid trace found"))
 }
 
 fn part_2(input: &str) -> Option<impl std::string::ToString> {
-    let mut grid: Vec<Vec<char>> = input.lines().map(|line| line.chars().collect()).collect();
-    while fix(&mut grid) {
-        continue;
-    }
-    println!("fix");
-    write_to_file(&grid, "src/year_2026/day_9/part_2.txt", false);
-    write_to_file(&grid, "src/year_2026/day_9/part2_clean.txt", true);
-    let a = try_fix(&mut grid, (1, 1), &mut HashSet::new());
-    assert!(a);
-    print_time(&grid).into()
+    let mut board: Vec<Vec<char>> = input.lines().map(|line| line.chars().collect()).collect();
+    let rows = board.len();
+    let cols = board[0].len();
+    let dmged = board
+        .iter()
+        .map(|row| row.iter().filter(|c| **c == '#').count())
+        .sum::<usize>();
+    let expected = rows * cols - dmged;
+    fix_2(&mut board, expected).unwrap();
+    print_time(&board).into()
 }
 
 pub fn solve() -> Answer {
