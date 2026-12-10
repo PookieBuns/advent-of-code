@@ -78,13 +78,13 @@ fn part_1(input: &str) -> Option<impl std::string::ToString> {
 
 fn generate_2(cur: i32, buttons: &[Button], seen: &mut HashSet<i32>) {
     if seen.contains(&cur) {
-        return
+        return;
     }
     seen.insert(cur);
     for button in buttons {
         let next = button.apply(cur);
         if next > 9999 {
-            continue
+            continue;
         }
         generate_2(next, buttons, seen);
     }
