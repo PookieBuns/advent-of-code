@@ -1,7 +1,8 @@
 use cached::proc_macro::cached;
 use itertools::Itertools;
 use std::{
-    collections::{BinaryHeap, HashMap, HashSet, VecDeque},
+    cmp::Reverse,
+    collections::{BinaryHeap, HashMap, HashSet},
     path::Path,
 };
 use strum::{EnumIter, IntoEnumIterator};
@@ -49,10 +50,10 @@ fn shortest_path(
 ) -> usize {
     let mut heap = BinaryHeap::new();
     let mut seen = HashSet::new();
-    heap.push((0isize, start, start_dir, false));
-    while let Some((d, cur, cur_dir, done)) = heap.pop() {
+    heap.push(Reverse((0, start, start_dir, false)));
+    while let Some(Reverse((d, cur, cur_dir, done))) = heap.pop() {
         if done {
-            return -d as usize;
+            return d;
         }
         if !seen.insert((cur, cur_dir)) {
             continue;
@@ -62,7 +63,7 @@ fn shortest_path(
         if cur == end {
             let exit = cur_cost[cur_dir as usize][end_dir as usize];
             if exit != usize::MAX {
-                heap.push((d.saturating_sub_unsigned(exit), cur, cur_dir, true));
+                heap.push(Reverse((d + exit, cur, cur_dir, true)));
             }
         }
         for dir in Dir::iter() {
@@ -87,12 +88,7 @@ fn shortest_path(
                 Dir::Left => Dir::Right,
                 Dir::Right => Dir::Left,
             };
-            heap.push((
-                d.saturating_sub_unsigned(travel_cost),
-                (nr, nc),
-                next_dir,
-                false,
-            ));
+            heap.push(Reverse((d + travel_cost, (nr, nc), next_dir, false)));
         }
     }
     usize::MAX
@@ -119,66 +115,44 @@ impl Room {
             mundane,
         }
     }
-
-    fn to_shortest_paths(&self) -> [[usize; 4]; 4] {
-        let mut output = [[0; 4]; 4];
-        for (from, to) in Dir::iter().cartesian_product(Dir::iter()) {
-            if from == to {
-                continue;
-            }
-            let start = match from {
-                Dir::Up => (0, self.mundane[0].len() / 2),
-                Dir::Down => (self.mundane.len() - 1, self.mundane[0].len() / 2),
-                Dir::Left => (self.mundane.len() / 2, 0),
-                Dir::Right => (self.mundane.len() / 2, self.mundane[0].len() - 1),
-            };
-            let end = match to {
-                Dir::Up => (0, self.mundane[0].len() / 2),
-                Dir::Down => (self.mundane.len() - 1, self.mundane[0].len() / 2),
-                Dir::Left => (self.mundane.len() / 2, 0),
-                Dir::Right => (self.mundane.len() / 2, self.mundane[0].len() - 1),
-            };
-            let base_costs = vec![vec![BASE_COSTS; self.mundane[0].len()]; self.mundane.len()];
-            let shortest_path = shortest_path(start, from, end, to, &self.mundane, &base_costs);
-            output[from as usize][to as usize] = shortest_path;
-        }
-        output
-    }
 }
 
 #[cached(key = "(char, usize)", convert = r#"{ (room_id, recurse) }"#)]
 fn shortest_paths(room_id: char, rooms: &HashMap<char, Room>, recurse: usize) -> Costs {
     let room = rooms.get(&room_id).unwrap();
-    if recurse == 0 {
-        return room.to_shortest_paths();
-    }
-    let costs = room
-        .recursive
-        .iter()
-        .map(|r| {
-            r.iter()
-                .map(|&c| shortest_paths(c, rooms, recurse - 1))
-                .collect_vec()
-        })
-        .collect_vec();
+    let (grid, costs) = if recurse == 0 {
+        let base_costs = vec![vec![BASE_COSTS; room.mundane[0].len()]; room.mundane.len()];
+        (&room.mundane, base_costs)
+    } else {
+        let sub_costs = room
+            .recursive
+            .iter()
+            .map(|row| {
+                row.iter()
+                    .map(|&c| shortest_paths(c, rooms, recurse - 1))
+                    .collect_vec()
+            })
+            .collect_vec();
+        (&room.recursive, sub_costs)
+    };
     let mut output = [[0; 4]; 4];
     for (from, to) in Dir::iter().cartesian_product(Dir::iter()) {
         if from == to {
             continue;
         }
         let start = match from {
-            Dir::Up => (0, room.recursive[0].len() / 2),
-            Dir::Down => (room.recursive.len() - 1, room.recursive[0].len() / 2),
-            Dir::Left => (room.recursive.len() / 2, 0),
-            Dir::Right => (room.recursive.len() / 2, room.recursive[0].len() - 1),
+            Dir::Up => (0, grid[0].len() / 2),
+            Dir::Down => (grid.len() - 1, grid[0].len() / 2),
+            Dir::Left => (grid.len() / 2, 0),
+            Dir::Right => (grid.len() / 2, grid[0].len() - 1),
         };
         let end = match to {
-            Dir::Up => (0, room.recursive[0].len() / 2),
-            Dir::Down => (room.recursive.len() - 1, room.recursive[0].len() / 2),
-            Dir::Left => (room.recursive.len() / 2, 0),
-            Dir::Right => (room.recursive.len() / 2, room.recursive[0].len() - 1),
+            Dir::Up => (0, grid[0].len() / 2),
+            Dir::Down => (grid.len() - 1, grid[0].len() / 2),
+            Dir::Left => (grid.len() / 2, 0),
+            Dir::Right => (grid.len() / 2, grid[0].len() - 1),
         };
-        let shortest_path = shortest_path(start, from, end, to, &room.recursive, &costs);
+        let shortest_path = shortest_path(start, from, end, to, grid, &costs);
         output[from as usize][to as usize] = shortest_path;
     }
     output
