@@ -1,54 +1,178 @@
-use std::path::Path;
+use std::ops::Range;
+use std::{convert::Infallible, path::Path, str::FromStr};
 use tracing::info;
 
 use crate::Answer;
 
-fn parse_op(op: &str) -> Box<dyn Fn(i64) -> i64> {
-    match op.split_whitespace().collect::<Vec<_>>()[..] {
-        [_, "+", n] => {
-            let n: i64 = n.parse().unwrap();
-            Box::new(move |x| x + n)
+#[derive(Debug)]
+enum Op {
+    Add(i64),
+    Sub(i64),
+}
+
+impl FromStr for Op {
+    type Err = Infallible;
+
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        match s.split_whitespace().collect::<Vec<_>>()[..] {
+            [_, "+", n] => {
+                let n: i64 = n.parse().unwrap();
+                Ok(Op::Add(n))
+            }
+            [n, "-", _] => {
+                let n: i64 = n.parse().unwrap();
+                Ok(Op::Sub(n))
+            }
+            _ => unreachable!(),
         }
-        [n, "-", _] => {
-            let n: i64 = n.parse().unwrap();
-            Box::new(move |x| n - x)
-        }
-        _ => unreachable!("bad op: {op}"),
     }
 }
 
-fn parse_cond(cond: &str) -> Box<dyn Fn(i64) -> bool> {
-    match cond.split_whitespace().collect::<Vec<_>>()[..] {
-        [_, ">", n] => {
-            let n: i64 = n.parse().unwrap();
-            Box::new(move |x| x > n)
+impl Op {
+    fn apply(&self, x: i64) -> i64 {
+        match self {
+            Op::Add(n) => x + n,
+            Op::Sub(n) => n - x,
         }
-        [_, "<", n] => {
-            let n: i64 = n.parse().unwrap();
-            Box::new(move |x| x < n)
+    }
+
+    fn apply_backwards(&self, x: Range<i64>) -> Range<i64> {
+        match self {
+            Op::Add(n) => x.start - n..x.end - n,
+            Op::Sub(n) => n - x.end + 1..n - x.start + 1,
         }
-        _ => unreachable!("bad condition: {cond}"),
     }
 }
 
-fn to_fn(line: &str) -> Box<dyn Fn(i64) -> i64> {
-    let expr = line.split_once(" = ").unwrap().1;
-    match expr.split_once(" if ") {
-        Some((op, cond)) => {
-            let (op, cond) = (parse_op(op), parse_cond(cond));
-            Box::new(move |x| if cond(x) { op(x) } else { x })
+#[derive(Debug)]
+enum Cond {
+    Greater(i64),
+    Less(i64),
+}
+
+impl FromStr for Cond {
+    type Err = Infallible;
+
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        match s.split_whitespace().collect::<Vec<_>>()[..] {
+            [_, ">", n] => {
+                let n: i64 = n.parse().unwrap();
+                Ok(Cond::Greater(n))
+            }
+            [_, "<", n] => {
+                let n: i64 = n.parse().unwrap();
+                Ok(Cond::Less(n))
+            }
+            _ => unreachable!(),
         }
-        None => parse_op(expr),
+    }
+}
+
+impl Cond {
+    fn apply(&self, x: i64) -> bool {
+        match self {
+            Cond::Greater(n) => x > *n,
+            Cond::Less(n) => x < *n,
+        }
+    }
+}
+
+#[derive(Debug)]
+struct Instruction {
+    op: Op,
+    cond: Option<Cond>,
+}
+
+impl FromStr for Instruction {
+    type Err = Infallible;
+
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        let s = s.split_once(" = ").unwrap().1;
+        let (op, cond) = match s.split_once(" if ") {
+            Some((op, cond)) => (op.parse().unwrap(), Some(cond.parse().unwrap())),
+            None => (s.parse().unwrap(), None),
+        };
+        Ok(Instruction { op, cond })
+    }
+}
+
+fn normalize(ranges: &mut Vec<Range<i64>>) {
+    ranges.sort_unstable_by_key(|x| x.start);
+    ranges.dedup_by(|x, p| {
+        if x.start <= p.end {
+            p.end = p.end.max(x.end);
+            true
+        } else {
+            false
+        }
+    });
+}
+
+impl Instruction {
+    fn apply(&self, x: i64) -> i64 {
+        match &self.cond {
+            Some(cond) => {
+                if cond.apply(x) {
+                    self.op.apply(x)
+                } else {
+                    x
+                }
+            }
+            None => self.op.apply(x),
+        }
+    }
+
+    fn apply_backwards(&self, possible: Vec<Range<i64>>) -> Vec<Range<i64>> {
+        let mut r = match &self.cond {
+            Some(cond) => possible
+                .into_iter()
+                .flat_map(|r| {
+                    let r_before = self.op.apply_backwards(r.clone());
+                    let (sat_range, no_sat_range) = match *cond {
+                        Cond::Less(lt) => {
+                            (r_before.start..r_before.end.min(lt), r.start.max(lt)..r.end)
+                        }
+                        Cond::Greater(ge) => (
+                            r_before.start.max(ge + 1)..r_before.end,
+                            r.start..r.end.min(ge + 1),
+                        ),
+                    };
+                    vec![sat_range, no_sat_range]
+                        .into_iter()
+                        .filter(|x| !x.is_empty())
+                })
+                .collect(),
+            None => possible
+                .into_iter()
+                .map(|x| self.op.apply_backwards(x))
+                .collect(),
+        };
+        normalize(&mut r);
+        r
     }
 }
 
 fn part_1(input: &str) -> Option<impl std::string::ToString> {
-    input.lines().map(to_fn).fold(2026, |acc, f| f(acc)).into()
+    input
+        .lines()
+        .map(|line| line.parse::<Instruction>().unwrap())
+        .fold(2026, |acc, f| f.apply(acc))
+        .into()
 }
 
 fn part_2(input: &str) -> Option<impl std::string::ToString> {
-    None::<i32>
+    let start = 2026..2027;
+    input
+        .lines()
+        .map(|line| line.parse::<Instruction>().unwrap())
+        .rev()
+        .fold(vec![start], |acc, f| f.apply_backwards(acc))
+        .into_iter()
+        .map(|r| r.end - r.start)
+        .sum::<i64>()
+        .into()
 }
+
 pub fn solve() -> Answer {
     let cur_dir = Path::new(file!()).parent().unwrap();
     let file_path = cur_dir.join("input.txt");
